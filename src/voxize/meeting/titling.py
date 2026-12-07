@@ -1,4 +1,4 @@
-"""Auto-generate a meeting title from a transcript via GPT-5.4 Nano.
+"""Auto-generate a meeting title from a transcript via GPT-6 Luna.
 
 Reads the session's ``transcript.txt``, sends it to the Responses API
 with a detailed system prompt, and returns a short descriptive title.
@@ -16,7 +16,7 @@ from voxize.checks import get_api_key
 
 logger = logging.getLogger(__name__)
 
-_MODEL = "gpt-5.4-nano"
+_MODEL = "gpt-6-luna"
 
 _SYSTEM_PROMPT = (
     "# Role\n"

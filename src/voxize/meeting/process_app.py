@@ -2,7 +2,7 @@
 
 Operates on a completed session directory. Lets the user configure
 transcription parameters (speaker count, key terms), run ElevenLabs
-Scribe v2 batch transcription, and copy the result. Detects previous
+Scribe v3 batch transcription, and copy the result. Detects previous
 runs from file presence so returning to a session shows what's done.
 
 Entry:

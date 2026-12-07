@@ -1,4 +1,4 @@
-"""Post-meeting transcription + diarization via ElevenLabs Scribe v2.
+"""Post-meeting transcription + diarization via ElevenLabs Scribe v3.
 
 Uploads the session's ``recording.opus`` (downmixed to mono) to the
 ElevenLabs batch speech-to-text endpoint. Returns a speaker-labeled,
@@ -45,7 +45,7 @@ _GENERIC_SCHEMA = Secret.Schema.new(
 )
 
 _API_URL = "https://api.elevenlabs.io/v1/speech-to-text"
-_MODEL_ID = "scribe_v2"
+_MODEL_ID = "scribe_v3"
 _PROGRESS_TICK_S = 0.25
 _FFMPEG_POLL_S = 0.25
 _HTTP_TIMEOUT = httpx.Timeout(connect=30.0, read=None, write=300.0, pool=30.0)
@@ -74,7 +74,7 @@ def transcribe_meeting(
     stop_event: threading.Event,
     on_progress: Callable[[str, float], None] | None = None,
 ) -> TranscribeResult:
-    """Transcribe + diarize a meeting recording via ElevenLabs Scribe v2.
+    """Transcribe + diarize a meeting recording via ElevenLabs Scribe v3.
 
     ``stop_event`` is polled during ffmpeg downmix and the HTTP wait.
     ``on_progress(phase, elapsed_s)`` is called every ~250 ms so the UI
