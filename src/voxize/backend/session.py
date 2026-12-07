@@ -1390,9 +1390,14 @@ class Session:
 
     # ── Session costs ──
 
+    # The live preview runs gpt-transcribe in a realtime transcription
+    # session, billed like batch at $0.0045/min. Each server_vad turn reports
+    # {"type": "duration", "seconds": N} in whole seconds, so the bill is the
+    # sum over turns: measured 58 s billed for 51 s of audio (13 turns) and
+    # 32 s for 33 s (10 turns). Silence between turns is not billed.
+    _LIVE_PRICE_PER_MIN = 0.0045  # gpt-transcribe (realtime)
+
     # Pricing per million tokens
-    _LIVE_INPUT_PRICE = 1.25  # gpt-4o-mini-transcribe
-    _LIVE_OUTPUT_PRICE = 5.00
     _CLEANUP_INPUT_PRICE = 0.20  # gpt-5.6-luna
     _CLEANUP_CACHED_INPUT_PRICE = 0.02  # 10% of standard (OpenAI pricing page)
     _CLEANUP_OUTPUT_PRICE = 1.20
@@ -1415,6 +1420,15 @@ class Session:
         if seconds is None:
             return None
         return seconds / 60 * self._BATCH_PRICE_PER_MIN
+
+    def _live_cost(self, usage: dict[str, int] | None) -> float | None:
+        """Cost for the live preview, from the summed per-turn seconds."""
+        if not usage:
+            return None
+        seconds = usage.get("seconds")
+        if seconds is None:
+            return None
+        return seconds / 60 * self._LIVE_PRICE_PER_MIN
 
     def _cleanup_cost(self, usage: dict[str, int] | None) -> float | None:
         """Cost for a cleanup call, splitting cached vs non-cached input tokens."""
@@ -1441,16 +1455,7 @@ class Session:
             self._warmup_usage,
         )
 
-        def _cost(usage, in_price, out_price):
-            if not usage:
-                return None
-            inp = usage["input_tokens"]
-            out = usage["output_tokens"]
-            return (inp * in_price + out * out_price) / 1_000_000
-
-        l_cost = _cost(
-            self._live_usage, self._LIVE_INPUT_PRICE, self._LIVE_OUTPUT_PRICE
-        )
+        l_cost = self._live_cost(self._live_usage)
         b_cost = self._batch_cost(self._batch_usage)
         c_cost = self._cleanup_cost(self._cleanup_usage)
         # Pings hit the cleanup model at identical pricing (including the

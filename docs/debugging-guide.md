@@ -30,7 +30,7 @@ GLib.idle_add callbacks  Posts chunks to asyncio queue      receive_loop: WS →
 ```
 Phase 1 (RECORDING):
   Microphone → sounddevice callback → WAV file (always, crash-safe)
-                                    → asyncio queue → WS → OpenAI Realtime API (mini model)
+                                    → asyncio queue → WS → OpenAI Realtime API (gpt-transcribe)
                                                            → live preview deltas → UI (throwaway)
 
 Phase 2 (TRANSCRIBING):
@@ -45,7 +45,7 @@ Phase 3 (CLEANING):
 ```
 
 **Key files:**
-- `transcribe.py` — Live preview: realtime WS client (gpt-4o-mini-transcribe, server_vad, throwaway)
+- `transcribe.py` — Live preview: realtime WS client (gpt-transcribe, server_vad, throwaway)
 - `batch.py` — Batch transcription: POST /audio/transcriptions (gpt-transcribe, streaming)
 - `cleanup.py` — Text cleanup: GPT-5.6 Luna (Responses API, streaming)
 - `audio.py` — Microphone capture, WAV writer, sounddevice callback
@@ -95,7 +95,7 @@ Each recording session creates a directory under `$XDG_STATE_HOME/voxize/` (typi
 
 ## 3. The OpenAI Realtime API and VAD (live preview only)
 
-**Important context:** The realtime WS is used only for the throwaway live preview (`gpt-4o-mini-transcribe` with `server_vad`). The authoritative transcript comes from the batch API (Section 7). VAD issues in the live preview are expected and acceptable — do not spend time debugging them unless the live preview is completely non-functional (no text at all).
+**Important context:** The realtime WS is used only for the throwaway live preview (`gpt-transcribe` with `server_vad`). The authoritative transcript comes from the batch API (Section 7). VAD issues in the live preview are expected and acceptable — do not spend time debugging them unless the live preview is completely non-functional (no text at all).
 
 ### How it works
 
@@ -112,13 +112,13 @@ The OpenAI Realtime Transcription API (`wss://api.openai.com/v1/realtime?intent=
 ```json
 {
   "input_audio_format": "pcm16",
-  "input_audio_transcription": { "model": "gpt-4o-mini-transcribe", "language": "en" },
+  "input_audio_transcription": { "model": "gpt-transcribe", "languages": ["en"] },
   "turn_detection": { "type": "server_vad" },
   "input_audio_noise_reduction": { "type": "near_field" }
 }
 ```
 
-The live preview uses `gpt-4o-mini-transcribe` (cheaper) with `server_vad` (default params). No `prompt` (causes hallucinations). The preview is throwaway — accuracy issues are expected. Audio capture starts before the WS connects (fast startup), so there is a burst of queued chunks that drain at full speed. This may corrupt `server_vad`'s state, but that's acceptable.
+The live preview uses `gpt-transcribe` (the batch model, per `server_vad` turn; `gpt-4o-mini-transcribe` until 2026-12) with `server_vad` (default params). No `prompt` (causes hallucinations). The preview is throwaway — accuracy issues are expected. Audio capture starts before the WS connects (fast startup), so there is a burst of queued chunks that drain at full speed. This may corrupt `server_vad`'s state, but that's acceptable.
 
 ### Historical: why neither VAD mode works for authoritative transcription
 

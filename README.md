@@ -28,7 +28,7 @@ When you're done, hit **Stop** (Enter in the terminal). Voxize runs the full aud
 
 Three phases, one hotkey:
 
-1. **Live preview** — real-time streaming gives you visual feedback as you speak (via `gpt-4o-mini-transcribe`)
+1. **Live preview** — real-time streaming gives you visual feedback as you speak (via `gpt-transcribe`)
 2. **Batch transcription** — full audio processed in one pass, dramatically more accurate than real-time segmentation (via `gpt-transcribe`)
 3. **AI cleanup** — fixes filler words, punctuation, and formatting (via `gpt-5.6-luna`)
 

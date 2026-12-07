@@ -5,8 +5,17 @@ from the sounddevice callback thread via loop.call_soon_threadsafe. Delta
 text is delivered to the GTK main thread via GLib.idle_add.
 
 This is a throwaway live preview — the batch transcription pass (batch.py)
-produces the authoritative transcript. The live preview uses a cheaper model
-and server_vad, and accuracy is not critical.
+produces the authoritative transcript. The live preview uses server_vad, and
+accuracy is not critical.
+
+The model is gpt-transcribe, the same model as the batch pass, run here per
+server_vad turn. gpt-4o-mini-transcribe (cheaper, used until 2026-12) shuts
+down on 2027-02-26. Measured side by side on recorded dictations: same turn
+segmentation, text ~80 ms later per turn (first delta 354 vs 272 ms after the
+speaker stops, n=69 turns), and a preview closer to the batch result (word
+similarity 0.89-0.93 vs 0.86-0.88). gpt-live-transcribe, OpenAI's streaming
+model, was closer still (0.93-0.95) but bills the whole stream at
+$0.017/min — ~4x gpt-transcribe for a transcript we throw away.
 
 Lifecycle:
     t = RealtimeTranscription(api_key, session_dir)
@@ -32,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 
 _WS_URL = "wss://api.openai.com/v1/realtime?intent=transcription"
-_MODEL = "gpt-4o-mini-transcribe"
+_MODEL = "gpt-transcribe"
 
 
 class RealtimeTranscription:
@@ -63,9 +72,9 @@ class RealtimeTranscription:
         self._running = False
         self._cancelled = False
 
-        # Accumulated usage from completed transcription events
-        self._usage_input_tokens = 0
-        self._usage_output_tokens = 0
+        # Billed seconds, summed over completed transcription events. Each
+        # server_vad turn reports {"type": "duration", "seconds": N}.
+        self._usage_seconds = 0
 
     # ── Public interface ──
 
@@ -132,13 +141,10 @@ class RealtimeTranscription:
 
     @property
     def usage(self) -> dict[str, int] | None:
-        """Return accumulated transcription usage, or None if no data."""
-        if self._usage_input_tokens == 0 and self._usage_output_tokens == 0:
+        """Return billed seconds so far, or None if no turn has completed."""
+        if self._usage_seconds == 0:
             return None
-        return {
-            "input_tokens": self._usage_input_tokens,
-            "output_tokens": self._usage_output_tokens,
-        }
+        return {"seconds": self._usage_seconds}
 
     # ── Thread management ──
 
@@ -233,7 +239,7 @@ class RealtimeTranscription:
                 self._log_file = None
 
     async def _configure(self, ws) -> None:
-        """Configure session with server_vad on the mini model.
+        """Configure the transcription session with server_vad.
 
         This is a throwaway live preview — accuracy is not critical.
         server_vad may over-segment or garble text, especially after
@@ -254,7 +260,10 @@ class RealtimeTranscription:
                                 },
                                 "transcription": {
                                     "model": _MODEL,
-                                    "language": "en",
+                                    # gpt-transcribe takes a list instead
+                                    # of the singular `language`; OpenAI's
+                                    # migration guide says never send both.
+                                    "languages": ["en"],
                                 },
                                 "turn_detection": {
                                     "type": "server_vad",
@@ -370,8 +379,7 @@ class RealtimeTranscription:
                 elif etype == "conversation.item.input_audio_transcription.completed":
                     usage = event.get("usage")
                     if usage:
-                        self._usage_input_tokens += usage.get("input_tokens", 0)
-                        self._usage_output_tokens += usage.get("output_tokens", 0)
+                        self._usage_seconds += int(usage.get("seconds", 0) or 0)
                     logger.debug("_recv: type=%s", etype)
 
                 elif etype == "input_audio_buffer.speech_started":

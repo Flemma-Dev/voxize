@@ -33,7 +33,7 @@ transcription/diarization with tools like WhisperX.
 State machine drives: INITIALIZING -> RECORDING -> TRANSCRIBING -> CLEANING -> READY (+ CANCELLED, ERROR).
 
 **Three-phase transcription:**
-1. **Live preview** (RECORDING) — `gpt-4o-mini-transcribe` via realtime WS. Cheap, throwaway, gives visual feedback.
+1. **Live preview** (RECORDING) — `gpt-transcribe` via realtime WS, one transcription per `server_vad` turn. Throwaway, gives visual feedback.
 2. **Batch transcription** (TRANSCRIBING) — `gpt-transcribe` via `POST /audio/transcriptions`. Accurate, authoritative.
 3. **Cleanup** (CLEANING) — `gpt-5.6-luna` text reformatting. Light touchup of already-clean batch output.
 
@@ -73,7 +73,7 @@ Thread bridge (inside the backend): `GLib.idle_add` (worker -> main loop), `call
 | `state.py` | State machine (pure logic, no GTK) |
 | `_audio_const.py` | Audio format constants (sample rate, channels, WAV header) — no heavy deps |
 | `audio.py` | `AudioCapture` (sounddevice, imported on start) + `PipeAudioCapture` (raw PCM from a file descriptor: `--audio-fd`, no mic lock) + `WavWriter` (crash-safe WAV) + `LevelMeter` (passive RMS) |
-| `transcribe.py` | Live preview: realtime WS client (`gpt-4o-mini-transcribe`, `server_vad`, throwaway) |
+| `transcribe.py` | Live preview: realtime WS client (`gpt-transcribe`, `server_vad`, throwaway) |
 | `batch.py` | Batch transcription: `POST /audio/transcriptions` (`gpt-transcribe`, streaming) |
 | `cleanup.py` | GPT-5.6 Luna text cleanup (Responses API, streaming) |
 | `mock.py` | Mock providers for testing without API calls |
@@ -97,7 +97,7 @@ Thread bridge (inside the backend): `GLib.idle_add` (worker -> main loop), `call
 ## Key technical decisions
 
 - **Three-phase transcription** — realtime WS is unreliable for continuous dictation (server_vad over-segments, semantic_vad under-segments). Live preview is throwaway; batch transcription on the full WAV is the source of truth.
-- **`gpt-4o-mini-transcribe` for live preview** — 50% cheaper than full model, accuracy doesn't matter. `server_vad` with fast startup (audio before WS, burst drains at full speed).
+- **`gpt-transcribe` for live preview** — `gpt-4o-mini-transcribe` shuts down 2027-02-26. Same `server_vad` segmentation, text ~80 ms later per turn, preview closer to the batch result. Billed per turn in whole seconds (`{"type": "duration", "seconds": N}` on each `completed` event; silence between turns is not billed), ~$0.0045–0.005/min against ~$0.0018 for mini. `gpt-live-transcribe` is the streaming model built for this but bills the whole stream at $0.017/min. Fast startup unchanged (audio before WS, burst drains at full speed). Sends `languages: ["en"]` — the new models take a list, never alongside the old `language`.
 - **`gpt-transcribe` for batch** — processes entire audio in one pass. Billed per second of audio ($0.0045/min), not per token, so `usage` reports `{"seconds": N}`. `WHISPER.txt` is sent verbatim as `prompt` — the old `gpt-4o-transcribe` prohibition (it echoed the prompt instead of transcribing) does not apply to this model, measured 0 leaks in 12 calls. The `keywords` parameter is deliberately **not** used: measured no benefit over `prompt`, and it rejects the entire request on a formatting violation.
 - **Vocabulary guidance is two-layer, both required** — `prompt` on batch fixes phonetically distinct errors ("Superbase" → Supabase, reliable). It does **not** reliably fix homophones ("Loop" → Luup, 2/3 at best). The cleanup model's `<vocabulary-guidance>` block is the backstop for that class and must stay. Prose context in `WHISPER.txt` measurably helps the hard cases over a bare `Glossary:` line.
 - **GPT-5.6 Luna for cleanup** — batch transcript is already clean, cleanup is light touchup. Luna handles the explicit rules-based prompt well.
