@@ -24,7 +24,7 @@ GLib.idle_add callbacks  Posts chunks to asyncio queue      receive_loop: WS →
 **Additional threads after recording:**
 - `voxize-stop` — stops audio + cancels WS, then triggers batch
 - `voxize-batch` — batch transcription API call (streaming)
-- `voxize-cleanup` — GPT-5.6 Luna cleanup API call (streaming)
+- `voxize-cleanup` — GPT-6 Luna cleanup API call (streaming)
 
 **Data flow:**
 ```
@@ -39,7 +39,7 @@ Phase 2 (TRANSCRIBING):
             → transcription.txt + clipboard
 
 Phase 3 (CLEANING):
-  batch transcript → GPT-5.6 Luna (Responses API, streaming)
+  batch transcript → GPT-6 Luna (Responses API, streaming)
                    → cleanup deltas → UI (replaces batch text)
                    → cleaned.txt + clipboard (overwrites)
 ```
@@ -47,7 +47,7 @@ Phase 3 (CLEANING):
 **Key files:**
 - `transcribe.py` — Live preview: realtime WS client (gpt-transcribe, server_vad, throwaway)
 - `batch.py` — Batch transcription: POST /audio/transcriptions (gpt-transcribe, streaming)
-- `cleanup.py` — Text cleanup: GPT-5.6 Luna (Responses API, streaming)
+- `cleanup.py` — Text cleanup: GPT-6 Luna (Responses API, streaming)
 - `audio.py` — Microphone capture, WAV writer, sounddevice callback
 - `backend/session.py` — Orchestration, state transitions, provider lifecycle (was `app.py`)
 - `backend/presenter.py` — Pipeline progress model, stall detection, transcript stage handoffs (was part of `ui.py`)
@@ -66,7 +66,7 @@ Each recording session creates a directory under `$XDG_STATE_HOME/voxize/` (typi
 ├── audio.wav              # Full PCM recording (always complete, crash-safe)
 ├── live_transcript.txt    # Live preview text (throwaway — for debugging only)
 ├── transcription.txt      # Batch transcript (authoritative result)
-├── cleaned.txt            # Post-cleanup text from GPT-5.6 Luna
+├── cleaned.txt            # Post-cleanup text from GPT-6 Luna
 ├── prompt.txt             # Vocabulary guidance as sent (absent if none)
 ├── ws_events.jsonl        # Every WS event from live preview (OpenAI Realtime API)
 ├── batch_events.jsonl     # Every event from batch transcription API
@@ -348,7 +348,7 @@ Thread names:
 - `Dummy-1` — sounddevice callback thread (Python names portaudio threads "Dummy-N")
 - `voxize-stop` — background thread for stopping audio + WS, triggers batch
 - `voxize-batch` — background thread for batch transcription API call
-- `voxize-cleanup` — background thread for GPT-5.6 Luna cleanup API call
+- `voxize-cleanup` — background thread for GPT-6 Luna cleanup API call
 - `voxize-teardown` — background thread for async teardown (cancel path)
 
 ### Healthy session timeline
@@ -404,7 +404,7 @@ transition: TRANSCRIBING -> CLEANING allowed=True
 _begin_cleanup: mock=False
 show_transcript_for_cleanup: transcript_len=42
 start: transcript_len=42
-_run: calling API model=gpt-5.6-luna
+_run: calling API model=gpt-6-luna
 _run: first delta received, len=6
 _run: complete, cleaned_len=38
 _on_cleanup_done: cleaned_len=38

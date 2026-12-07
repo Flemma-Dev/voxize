@@ -1062,49 +1062,40 @@ class Session:
         """Keep the pooled TLS socket warm; prime the cleanup cache once.
 
         The socket half is why this exists at all — without it the first
-        post-stop call pays a TCP+TLS handshake.
+        post-stop call pays a TCP+TLS handshake (measured ~700 ms cold vs
+        ~200 ms on a warm socket).
 
-        The first ping of a session does a second job: it carries the exact
-        developer message the real cleanup call will send, so OpenAI has the
-        ~1400-token prefix cached before the user stops talking. Measured on
-        the production ``Cleanup`` class: a cleanup call with no preceding
-        ping reports ``cached=0``; after a ping it reports ``cached=1385`` of
-        1459 input tokens, billed at $0.02/M instead of $0.20/M.
+        The first ping of a session also primes OpenAI's prompt cache with the
+        exact developer message the real cleanup call will send. It uses the
+        documented ``prompt_cache_options.prewarm`` (GPT-5.6 and later): the
+        prefix is written and nothing is generated, so there is no dummy user
+        turn and no output to pay for. Measured on gpt-6-luna: 6/6 cleanup
+        calls hit after a prewarm, and the prewarm reports the write as
+        ``cache_write_tokens``.
 
-        Be skeptical of the latency story. Observed TTFT deltas were 250 ms
-        and 863 ms in favour of priming, but a later run with every arm warm
-        produced 1117/1324/734 ms — i.e. run-to-run noise is the same size as
-        the effect. The token accounting is deterministic; the speedup is not.
+        Be honest about what priming buys. On gpt-6-luna a cold cleanup call
+        reached its first token as fast as a primed one (386 ms vs 414 ms
+        median, n=6 each — noise), so this is no longer a latency lever. It is
+        kept because it costs nothing extra: the first cleanup call would pay
+        the same 1.25x cache write itself, and priming moves that prefill off
+        the post-stop path in case the prefix grows (a long glossary).
+        Production data (433 sessions, gpt-5.6-luna): 61% found the prefix
+        already cached from an earlier dictation; the ping primed the other 39%.
 
-        Also note the cache survives across sessions (a cleanup call was
-        observed hitting a prefix written minutes earlier by an unrelated
-        run). Back-to-back dictations therefore hit without any help from
-        here, and for those the priming ping is pure added cost. Its value is
-        confined to the first dictation after a quiet spell — and recordings
-        under 45 s never fire a ping at all, which is 46.7% of sessions.
+        Only the *first* ping carries the prefix. Later ones send a minimal
+        request: enough to keep the socket alive, too small (<1024 tokens) to
+        touch the cache either way.
 
-        Only the *first* ping needs the payload. Later ones would rewrite a
-        prefix that is already cached, and at ~$0.00007 each that is roughly
-        the price of the cleanup call they exist to make cheaper — a 300 s
-        recording fires six. So subsequent pings send a minimal request:
-        enough to keep the socket alive, too small (<1024 tokens) to touch
-        the cache either way. A recording long enough to outlive the cache
-        TTL loses the priming, which is the 1.2% of sessions over 300 s.
+        The prefix must match to hit, which is why the priming request mirrors
+        ``Cleanup._run`` exactly — same model, same reasoning effort (a
+        different effort can change the hidden system instructions), system
+        prompt as ``input[0]`` with ``role: developer`` rather than via
+        ``instructions=``.
 
-        This was tried in April with gpt-5.4-nano and reverted: nano returned
-        0 cached tokens on every probe (0/376 across a month of real
-        sessions, see the 2026-04-21 and 2026-07-31 journal entries).
-
-        The prefix must match to hit, which is why the priming ping mirrors
-        ``Cleanup._run``'s request shape exactly — same model, same reasoning
-        effort, system prompt as ``input[0]`` with ``role: developer`` rather
-        than via ``instructions=``. The April attempt used ``instructions=``
-        against a developer-role cleanup call; those render differently, so it
-        may have been unable to hit even on a model that caches.
-
-        ``max_output_tokens`` must clear the reasoning tokens or the response
-        comes back ``status=incomplete`` (16 was too low — low-effort
-        reasoning alone spends ~11).
+        Two things measured and not adopted: ``prompt_cache_options.ttl`` =
+        ``"12h"`` (the 12-hour entry was written, but 0/6 following cleanup
+        calls hit it) and Responses WebSocket mode with a ``generate: false``
+        warmup (TTFT 377 ms vs 391 ms over warm HTTP, n=12 each — no gain).
         """
         client = self._client
         if not client:
@@ -1115,27 +1106,26 @@ class Session:
         from voxize import cleanup as cleanup_mod
 
         prime = not self._warmup_primed
+        request: dict = {
+            "model": cleanup_mod.MODEL,
+            "reasoning": {"effort": cleanup_mod.REASONING_EFFORT},
+            "stream": False,
+            "store": False,
+        }
         if prime:
             # Same constructor Cleanup._run uses, so the prefix we write is
             # byte-for-byte the prefix it will look up.
-            payload = [
-                cleanup_mod.build_cache_prefix_input(self._prompts),
-                {"role": "user", "content": "."},
-            ]
+            request["input"] = [cleanup_mod.build_cache_prefix_input(self._prompts)]
+            # openai 2.x has no typed parameter for this yet; the API takes it.
+            request["extra_body"] = {"prompt_cache_options": {"prewarm": True}}
         else:
-            payload = [{"role": "user", "content": "."}]
+            request["input"] = [{"role": "user", "content": "."}]
+            request["max_output_tokens"] = 64
 
         t0 = time.monotonic()
         logger.debug("warmup: start prime=%s", prime)
         try:
-            response = client.responses.create(
-                model=cleanup_mod.MODEL,
-                reasoning={"effort": "low"},
-                input=payload,
-                max_output_tokens=64,
-                stream=False,
-                store=False,
-            )
+            response = client.responses.create(**request)
             duration_ms = int((time.monotonic() - t0) * 1000)
             cached = self._accumulate_warmup_usage(response)
             if prime:
@@ -1171,15 +1161,18 @@ class Session:
             return 0
         details = getattr(usage, "input_tokens_details", None)
         cached = (getattr(details, "cached_tokens", 0) or 0) if details else 0
+        written = (getattr(details, "cache_write_tokens", 0) or 0) if details else 0
         totals = self._warmup_usage or {
             "input_tokens": 0,
             "output_tokens": 0,
             "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "pings": 0,
         }
         totals["input_tokens"] += getattr(usage, "input_tokens", 0) or 0
         totals["output_tokens"] += getattr(usage, "output_tokens", 0) or 0
         totals["cached_tokens"] += cached
+        totals["cache_write_tokens"] += written
         totals["pings"] += 1
         self._warmup_usage = totals
         return cached
@@ -1398,13 +1391,13 @@ class Session:
     _LIVE_PRICE_PER_MIN = 0.0045  # gpt-transcribe (realtime)
 
     # Pricing per million tokens
-    _CLEANUP_INPUT_PRICE = 0.20  # gpt-5.6-luna
-    _CLEANUP_CACHED_INPUT_PRICE = 0.02  # 10% of standard (OpenAI pricing page)
-    _CLEANUP_OUTPUT_PRICE = 1.20
-    # Luna also bills cache *writes* at 1.25x uncached input ($0.25/M), which
-    # gpt-5.4-nano did not. `usage` cannot tell a cache-writing miss from a
-    # plain miss, so we bill all uncached input at the standard rate and
-    # under-report by at most 25% of the input line on cold calls.
+    _CLEANUP_INPUT_PRICE = 0.10  # gpt-6-luna
+    _CLEANUP_CACHED_INPUT_PRICE = 0.01  # 10% of standard (OpenAI pricing page)
+    _CLEANUP_CACHE_WRITE_PRICE = 0.125  # 1.25x standard, default 30m lifetime
+    _CLEANUP_OUTPUT_PRICE = 0.50
+    # `cache_write_tokens` is reported inside input_tokens_details; written
+    # tokens are part of input_tokens, so they are billed at the write rate
+    # instead of the standard rate, not on top of it.
 
     # Batch is priced per minute of audio, not per token — gpt-transcribe
     # reports {"seconds": N} instead of token counts. Metering is per second
@@ -1431,16 +1424,18 @@ class Session:
         return seconds / 60 * self._LIVE_PRICE_PER_MIN
 
     def _cleanup_cost(self, usage: dict[str, int] | None) -> float | None:
-        """Cost for a cleanup call, splitting cached vs non-cached input tokens."""
+        """Cost for a cleanup call: cached reads, cache writes, plain input."""
         if not usage:
             return None
         inp = usage.get("input_tokens", 0)
         out = usage.get("output_tokens", 0)
         cached = usage.get("cached_tokens", 0) or 0
-        uncached = max(inp - cached, 0)
+        written = usage.get("cache_write_tokens", 0) or 0
+        plain = max(inp - cached - written, 0)
         return (
-            uncached * self._CLEANUP_INPUT_PRICE
+            plain * self._CLEANUP_INPUT_PRICE
             + cached * self._CLEANUP_CACHED_INPUT_PRICE
+            + written * self._CLEANUP_CACHE_WRITE_PRICE
             + out * self._CLEANUP_OUTPUT_PRICE
         ) / 1_000_000
 

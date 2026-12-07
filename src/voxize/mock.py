@@ -2,7 +2,7 @@
 
 These emit predefined text on timers, simulating the real OpenAI Realtime
 transcription deltas, gpt-transcribe batch streaming (with upload progress)
-and GPT-5.6 Luna cleanup streaming, plus a level meter for the UI to poll.
+and GPT-6 Luna cleanup streaming, plus a level meter for the UI to poll.
 """
 
 from __future__ import annotations
