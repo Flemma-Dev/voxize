@@ -110,11 +110,6 @@ def main() -> None:
 
     print(f"Sessions analysed: {len(sessions)}\n")
 
-    # -- Character ratio models --
-    bl_ratios = [s["batch_len"] / s["live_len"] for s in sessions]
-    batch_live_ratio = statistics.median(bl_ratios)
-    print(f"_BATCH_LIVE_RATIO    = {batch_live_ratio:.4f}  (median batch/live chars)")
-
     # Filter to the most recent cleanup model -- different models trim
     # different amounts (Luna removes ~8.5% more than Nano did).
     # Use the last session's model rather than the most frequent, since
@@ -125,6 +120,17 @@ def main() -> None:
     if len(model_sessions) < 20:
         model_sessions = sessions
         current_model = "all"
+
+    # -- Character ratio models --
+    # Fitted on the current model's sessions too: a model release usually
+    # changes the live preview model alongside cleanup (0.5.0 moved both),
+    # and the batch/live ratio shifts with it.
+    bl_ratios = [s["batch_len"] / s["live_len"] for s in model_sessions]
+    batch_live_ratio = statistics.median(bl_ratios)
+    print(
+        f"_BATCH_LIVE_RATIO    = {batch_live_ratio:.4f}"
+        f"  (median batch/live chars, n={len(model_sessions)})"
+    )
 
     cb_ratios = [s["clean_len"] / s["batch_len"] for s in model_sessions]
     cleanup_batch_ratio = statistics.median(cb_ratios)

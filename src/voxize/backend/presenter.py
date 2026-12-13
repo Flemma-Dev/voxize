@@ -18,23 +18,19 @@ from collections.abc import Callable
 logger = logging.getLogger(__name__)
 
 # Fitted by contrib/calibrate-progress-bar.py — paste new values here.
-# Provisional (2026-12-07): the live preview moved to gpt-transcribe and
-# cleanup to gpt-6-luna with a fidelity rule, so _BATCH_LIVE_RATIO and the
-# three _CLEANUP_* values are the gpt-5.6-luna-era fits scaled by the
-# new/old ratios measured side by side in interleaved probes (cleanup TTFT
-# 370/498 ms, stream 1.01/1.65 ms per char, cleaned/batch chars
-# 0.967/0.937, batch/live chars 0.989/0.974). Re-run the script once a week
-# of real sessions exists; it fits on the current cleanup model only.
-_BATCH_LIVE_RATIO = 0.9998
-_CLEANUP_BATCH_RATIO = 0.9456
+# Last fit 2026-12-13 on 246 real sessions (2026-12-07 → 12-11) with
+# gpt-transcribe live preview and gpt-6-luna cleanup; the script fits on the
+# current cleanup model only.
+_BATCH_LIVE_RATIO = 1.0177
+_CLEANUP_BATCH_RATIO = 0.9814
 _MIN_LIVE_LEN = 50
 
 _UPLOAD_MS = 50.0
-_BATCH_TTFB_BASE_MS = 1196.7
-_BATCH_TTFB_SLOPE_MS = 1.3181
-_BATCH_STREAM_MS_PER_CHAR = 1.1337
-_CLEANUP_TTFB_MS = 939.0
-_CLEANUP_STREAM_MS_PER_CHAR = 0.8888
+_BATCH_TTFB_BASE_MS = 969.0
+_BATCH_TTFB_SLOPE_MS = 0.9723
+_BATCH_STREAM_MS_PER_CHAR = 1.3241
+_CLEANUP_TTFB_MS = 618.0
+_CLEANUP_STREAM_MS_PER_CHAR = 1.2728
 
 # "Still working…" once progress has been flat this long.
 _STALL_US = 3_000_000

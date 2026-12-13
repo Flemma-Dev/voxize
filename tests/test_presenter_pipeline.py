@@ -3,16 +3,16 @@ import pytest
 from voxize.backend.presenter import Pipeline
 
 # The model's constants, restated: the tests pin today's behaviour.
-BATCH_LIVE_RATIO = 0.9998
-CLEANUP_BATCH_RATIO = 0.9456
+BATCH_LIVE_RATIO = 1.0177
+CLEANUP_BATCH_RATIO = 0.9814
 
 
 def segments(live_len: int) -> dict[str, float]:
     d_upload = 50.0 + 0.05 * live_len
-    d_bt = 1196.7 + 1.3181 * live_len
-    d_bs = 1.1337 * live_len
-    d_ct = 939.0
-    d_cs = 0.8888 * live_len
+    d_bt = 969.0 + 0.9723 * live_len
+    d_bs = 1.3241 * live_len
+    d_ct = 618.0
+    d_cs = 1.2728 * live_len
     total = d_upload + d_bt + d_bs + d_ct + d_cs
     upload = d_upload / total
     batch_wait = upload + d_bt / total
